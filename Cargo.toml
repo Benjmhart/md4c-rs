@@ -1,0 +1,44 @@
+[package]
+name = "md4c-rs"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+description = "Safe Rust port of Martin Mitáš's MD4C CommonMark/Markdown parser"
+license = "MIT"
+readme = "README.md"
+publish = false
+
+[lib]
+name = "md4c_rs"
+path = "src/lib.rs"
+
+# The C differential-test oracle is compiled by build.rs from the vendored
+# upstream sources. It is linked only into the integration tests, never into
+# the safe library itself.
+[features]
+default = ["c-oracle"]
+c-oracle = []
+
+[dependencies]
+
+[dev-dependencies]
+
+[lints.clippy]
+# The parser/renderer are line-for-line transliterations of md4c.c and
+# md4c-html.c. The lints below fire on the translated C control flow
+# (nested ifs, early-declare-then-assign, index loops over MD arrays) and are
+# pinned here rather than refactoring the port away from the C source shape.
+collapsible_if = "allow"
+needless_borrow = "allow"
+needless_late_init = "allow"
+needless_range_loop = "allow"
+needless_lifetimes = "allow"
+manual_range_contains = "allow"
+manual_is_ascii_check = "allow"
+unnecessary_map_or = "allow"
+redundant_locals = "allow"
+derivable_impls = "allow"
+too_many_arguments = "allow"
+# Offsets are mirrored 1:1 from MD_OFFSET/MD_SIZE (unsigned); a few stay i32
+# because the C uses -1 sentinels (mark indices, stack tops).
+int_plus_one = "allow"

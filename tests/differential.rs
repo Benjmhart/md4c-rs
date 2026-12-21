@@ -1,0 +1,247 @@
+//! Differential tests: the safe Rust parser/renderer must be byte-identical to
+//! the C oracle (compiled from `upstream/` by `build.rs`) for both HTML output
+//! and the full callback event stream.
+
+#![allow(unsafe_code)]
+
+mod common;
+
+use common::*;
+use md4c_rs::*;
+
+/// Parse a markdown spec/regression/coverage file into (markdown, flags) cases.
+struct SpecCase {
+    markdown: Vec<u8>,
+    parser_flags: u32,
+    renderer_flags: u32,
+    example: usize,
+}
+
+fn map_option(opt: &str, parser_flags: &mut u32, renderer_flags: &mut u32) {
+    match opt.trim() {
+        "--fadmonitions" => *parser_flags |= MD_FLAG_ADMONITIONS,
+        "--fcollapse-whitespace" => *parser_flags |= MD_FLAG_COLLAPSEWHITESPACE,
+        "--ffootnotes" => *parser_flags |= MD_FLAG_FOOTNOTES,
+        "--fhard-soft-breaks" => *parser_flags |= MD_FLAG_HARD_SOFT_BREAKS,
+        "--fhighlight" => *parser_flags |= MD_FLAG_HIGHLIGHT,
+        "--finsert" => *parser_flags |= MD_FLAG_INSERT,
+        "--flatex-math" => *parser_flags |= MD_FLAG_LATEXMATHSPANS,
+        "--fpermissive-atx-headers" => *parser_flags |= MD_FLAG_PERMISSIVEATXHEADERS,
+        "--fpermissive-autolinks" => *parser_flags |= MD_FLAG_PERMISSIVEAUTOLINKS,
+        "--fpermissive-email-autolinks" => *parser_flags |= MD_FLAG_PERMISSIVEEMAILAUTOLINKS,
+        "--fpermissive-url-autolinks" => *parser_flags |= MD_FLAG_PERMISSIVEURLAUTOLINKS,
+        "--fpermissive-www-autolinks" => *parser_flags |= MD_FLAG_PERMISSIVEWWWAUTOLINKS,
+        "--fpreserve-blank-lines" => *parser_flags |= MD_FLAG_PRESERVEBLANKLINES,
+        "--fspoilers" => *parser_flags |= MD_FLAG_SPOILERS,
+        "--fstrikethrough" => *parser_flags |= MD_FLAG_STRIKETHROUGH,
+        "--fsubscripts" => *parser_flags |= MD_FLAG_SUBSCRIPTS,
+        "--fsuperscripts" => *parser_flags |= MD_FLAG_SUPERSCRIPTS,
+        "--ftables" => *parser_flags |= MD_FLAG_TABLES,
+        "--ftasklists" => *parser_flags |= MD_FLAG_TASKLISTS,
+        "--funderline" => *parser_flags |= MD_FLAG_UNDERLINE,
+        "--fverbatim-entities" => *renderer_flags |= MD_HTML_FLAG_VERBATIM_ENTITIES,
+        "--fwiki-links" => *parser_flags |= MD_FLAG_WIKILINKS,
+        "--fno-html-blocks" => *parser_flags |= MD_FLAG_NOHTMLBLOCKS,
+        "--fno-html-spans" => *parser_flags |= MD_FLAG_NOHTMLSPANS,
+        "--fno-html" => *parser_flags |= MD_FLAG_NOHTML,
+        "--fno-indented-code" => *parser_flags |= MD_FLAG_NOINDENTEDCODEBLOCKS,
+        "" => {}
+        other => panic!("unknown spec option {other:?}"),
+    }
+}
+
+fn parse_spec_file(path: &str) -> Vec<SpecCase> {
+    let content = std::fs::read_to_string(path).expect("read spec file");
+    let mut cases = Vec::new();
+    let mut markdown_lines: Vec<&str> = Vec::new();
+    let mut cmdline_lines: Vec<&str> = Vec::new();
+    let mut state = 0usize; // 0 text, 1 markdown, 2 html, 3 cmdline
+    let mut example = 0usize;
+
+    for line in content.split('\n') {
+        let stripped = line.trim_start();
+        if stripped.starts_with('`') {
+            let ticks = stripped.bytes().take_while(|&b| b == b'`').count();
+            if ticks >= 32 {
+                let all_ticks = stripped.bytes().all(|b| b == b'`');
+                if all_ticks {
+                    // Closing fence.
+                    if state >= 2 {
+                        example += 1;
+                        let markdown = markdown_lines
+                            .join("\n")
+                            .replace('\u{2192}', "\t")
+                            .into_bytes();
+                        let mut parser_flags = 0u32;
+                        let mut renderer_flags = 0u32;
+                        for c in &cmdline_lines {
+                            for opt in c.split_whitespace() {
+                                map_option(opt, &mut parser_flags, &mut renderer_flags);
+                            }
+                        }
+                        cases.push(SpecCase {
+                            markdown,
+                            parser_flags,
+                            renderer_flags,
+                            example,
+                        });
+                        markdown_lines.clear();
+                        cmdline_lines.clear();
+                        state = 0;
+                    }
+                } else {
+                    // Opening fence: `````... example
+                    state = 1;
+                }
+                continue;
+            }
+        }
+        if state == 0 {
+            continue;
+        }
+        if stripped == "." {
+            state += 1;
+            continue;
+        }
+        match state {
+            1 => markdown_lines.push(line),
+            2 => {} // expected HTML, ignored
+            3 => cmdline_lines.push(stripped),
+            _ => {}
+        }
+    }
+    cases
+}
+
+fn check_case(case: &SpecCase) -> Result<(), String> {
+    let (rust_h, rust_ret) = rust_html(&case.markdown, case.parser_flags, case.renderer_flags);
+    let (c_h, c_ret) = c_html(&case.markdown, case.parser_flags, case.renderer_flags);
+    if rust_ret != c_ret {
+        return Err(format!("ret: rust={rust_ret} c={c_ret}"));
+    }
+    if rust_h != c_h {
+        return Err(format!(
+            "html differs:\nrust: {:?}\nc:    {:?}",
+            String::from_utf8_lossy(&rust_h),
+            String::from_utf8_lossy(&c_h)
+        ));
+    }
+
+    let (rust_e, rust_eret) = rust_events(&case.markdown, case.parser_flags);
+    let (c_e, c_eret) = c_events(&case.markdown, case.parser_flags);
+    if rust_eret != c_eret {
+        return Err(format!("events ret: rust={rust_eret} c={c_eret}"));
+    }
+    if rust_e != c_e {
+        return Err(format!(
+            "events differ:\nrust: {}\nc:    {}",
+            String::from_utf8_lossy(&rust_e),
+            String::from_utf8_lossy(&c_e)
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn differential_spec() {
+    let files = [
+        "spec.txt",
+        "spec-admonitions.txt",
+        "spec-footnotes.txt",
+        "spec-hard-soft-breaks.txt",
+        "spec-highlight.txt",
+        "spec-insert.txt",
+        "spec-latex-math.txt",
+        "spec-permissive-autolinks.txt",
+        "spec-preserve-blank-lines.txt",
+        "spec-spoilers.txt",
+        "spec-strikethrough.txt",
+        "spec-subscripts.txt",
+        "spec-superscripts.txt",
+        "spec-tables.txt",
+        "spec-tasklists.txt",
+        "spec-underline.txt",
+        "spec-wiki-links.txt",
+        "regressions.txt",
+        "coverage.txt",
+    ];
+
+    let mut total = 0usize;
+    let mut failures: Vec<String> = Vec::new();
+
+    for f in files {
+        let path = format!("upstream/test/{f}");
+        let cases = parse_spec_file(&path);
+        for case in &cases {
+            total += 1;
+            if let Err(e) = check_case(case) {
+                failures.push(format!("{} example {}: {}", f, case.example, e));
+            }
+        }
+    }
+
+    assert!(
+        failures.is_empty(),
+        "{}/{} spec cases failed:\n{}",
+        failures.len(),
+        total,
+        failures.join("\n\n")
+    );
+    eprintln!("differential_spec: {total} cases passed");
+}
+
+/// Invalid UTF-8 is not rejected and is handled byte-for-byte like the C
+/// oracle: raw invalid bytes pass through verbatim in both the HTML text
+/// output and the event stream (numeric entity references to invalid
+/// codepoints render as U+FFFD).
+#[test]
+fn invalid_utf8_matches_c() {
+    let cases: &[&[u8]] = &[
+        b"\xff\xfe\x80",
+        b"a\xc3\x28b",       // truncated 2-byte sequence
+        b"\xed\xa0\x80",     // UTF-16 surrogate half
+        b"\xf4\x90\x80\x80", // above U+10FFFF
+        b"\xc0\xaf",         // overlong encoding
+    ];
+    for &input in cases {
+        let (rust_h, rust_ret) = rust_html(input, 0, 0);
+        let (c_h, c_ret) = c_html(input, 0, 0);
+        assert_eq!(rust_ret, c_ret, "html ret for {input:?}");
+        assert_eq!(rust_h, c_h, "html for {input:?}");
+
+        let (rust_e, rust_eret) = rust_events(input, 0);
+        let (c_e, c_eret) = c_events(input, 0);
+        assert_eq!(rust_eret, c_eret, "events ret for {input:?}");
+        assert_eq!(rust_e, c_e, "events for {input:?}");
+
+        // The typed API reports success; it never rejects or panics on
+        // invalid UTF-8 (C treats the input as raw bytes).
+        assert!(
+            md4c_rs::to_html(input, 0, 0).is_ok(),
+            "to_html for {input:?}"
+        );
+    }
+}
+
+/// A callback abort is surfaced as `Err(MdError::Aborted(value))`, not a raw
+/// `i32` (the value is preserved, including negative values).
+#[test]
+fn callback_abort_is_typed() {
+    struct AbortVisitor {
+        value: i32,
+    }
+    impl MdParser for AbortVisitor {
+        fn text<'a>(&mut self, _ty: TextType, _text: &'a [u8]) -> i32 {
+            self.value
+        }
+    }
+
+    assert_eq!(
+        md4c_rs::parse(b"*x*", 0, &mut AbortVisitor { value: 42 }),
+        Err(MdError::Aborted(42))
+    );
+    assert_eq!(
+        md4c_rs::parse(b"x", 0, &mut AbortVisitor { value: -7 }),
+        Err(MdError::Aborted(-7))
+    );
+}
