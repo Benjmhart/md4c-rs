@@ -224,9 +224,95 @@ static int
 leave_block_cb(MD_BLOCKTYPE type, void* detail, void* userdata)
 {
     BUF* b = (BUF*) userdata;
-    (void) detail;
     buf_str(b, "B-");
     buf_u32(b, (unsigned) type);
+    switch(type) {
+        case MD_BLOCK_UL: {
+            MD_BLOCK_UL_DETAIL* d = (MD_BLOCK_UL_DETAIL*) detail;
+            buf_str(b, " ");
+            buf_int(b, d->is_tight);
+            buf_str(b, " ");
+            buf_u32(b, (unsigned char) d->mark);
+            break;
+        }
+        case MD_BLOCK_OL: {
+            MD_BLOCK_OL_DETAIL* d = (MD_BLOCK_OL_DETAIL*) detail;
+            buf_str(b, " ");
+            buf_u32(b, d->start);
+            buf_str(b, " ");
+            buf_int(b, d->is_tight);
+            buf_str(b, " ");
+            buf_u32(b, (unsigned char) d->mark_delimiter);
+            break;
+        }
+        case MD_BLOCK_LI: {
+            MD_BLOCK_LI_DETAIL* d = (MD_BLOCK_LI_DETAIL*) detail;
+            buf_str(b, " ");
+            buf_int(b, d->is_task);
+            buf_str(b, " ");
+            buf_u32(b, (unsigned char) d->task_mark);
+            buf_str(b, " ");
+            buf_u32(b, d->task_mark_offset);
+            break;
+        }
+        case MD_BLOCK_H: {
+            MD_BLOCK_H_DETAIL* d = (MD_BLOCK_H_DETAIL*) detail;
+            buf_str(b, " ");
+            buf_u32(b, d->level);
+            break;
+        }
+        case MD_BLOCK_CODE: {
+            MD_BLOCK_CODE_DETAIL* d = (MD_BLOCK_CODE_DETAIL*) detail;
+            buf_str(b, " ");
+            buf_u32(b, (unsigned char) d->fence_char);
+            buf_str(b, " ");
+            append_attr(b, &d->info);
+            buf_str(b, " ");
+            append_attr(b, &d->lang);
+            break;
+        }
+        case MD_BLOCK_TABLE: {
+            MD_BLOCK_TABLE_DETAIL* d = (MD_BLOCK_TABLE_DETAIL*) detail;
+            buf_str(b, " ");
+            buf_u32(b, d->col_count);
+            buf_str(b, " ");
+            buf_u32(b, d->head_row_count);
+            buf_str(b, " ");
+            buf_u32(b, d->body_row_count);
+            break;
+        }
+        case MD_BLOCK_TH:
+        case MD_BLOCK_TD: {
+            MD_BLOCK_TD_DETAIL* d = (MD_BLOCK_TD_DETAIL*) detail;
+            buf_str(b, " ");
+            buf_u32(b, (unsigned) d->align);
+            break;
+        }
+        case MD_BLOCK_ADMONITION: {
+            MD_BLOCK_ADMONITION_DETAIL* d = (MD_BLOCK_ADMONITION_DETAIL*) detail;
+            buf_str(b, " ");
+            append_attr(b, &d->type);
+            break;
+        }
+        case MD_BLOCK_FOOTNOTE_DEF: {
+            MD_BLOCK_FOOTNOTE_DEF_DETAIL* d = (MD_BLOCK_FOOTNOTE_DEF_DETAIL*) detail;
+            buf_str(b, " ");
+            buf_u32(b, d->id);
+            buf_str(b, " ");
+            buf_u32(b, d->ref_count);
+            buf_str(b, " ");
+            append_attr(b, &d->label);
+            break;
+        }
+        case MD_BLOCK_BLANK: {
+            MD_BLOCK_BLANK_DETAIL* d = (MD_BLOCK_BLANK_DETAIL*) detail;
+            buf_str(b, " ");
+            buf_u32(b, d->line_count);
+            break;
+        }
+        default:
+            break;
+    }
     buf_str(b, "\n");
     return 0;
 }
@@ -283,9 +369,46 @@ static int
 leave_span_cb(MD_SPANTYPE type, void* detail, void* userdata)
 {
     BUF* b = (BUF*) userdata;
-    (void) detail;
     buf_str(b, "S-");
     buf_u32(b, (unsigned) type);
+    switch(type) {
+        case MD_SPAN_A: {
+            MD_SPAN_A_DETAIL* d = (MD_SPAN_A_DETAIL*) detail;
+            buf_str(b, " ");
+            buf_int(b, d->is_autolink);
+            buf_str(b, " ");
+            append_attr(b, &d->href);
+            buf_str(b, " ");
+            append_attr(b, &d->title);
+            break;
+        }
+        case MD_SPAN_IMG: {
+            MD_SPAN_IMG_DETAIL* d = (MD_SPAN_IMG_DETAIL*) detail;
+            buf_str(b, " ");
+            append_attr(b, &d->src);
+            buf_str(b, " ");
+            append_attr(b, &d->title);
+            break;
+        }
+        case MD_SPAN_WIKILINK: {
+            MD_SPAN_WIKILINK_DETAIL* d = (MD_SPAN_WIKILINK_DETAIL*) detail;
+            buf_str(b, " ");
+            append_attr(b, &d->target);
+            break;
+        }
+        case MD_SPAN_FOOTNOTE_REF: {
+            MD_SPAN_FOOTNOTE_REF_DETAIL* d = (MD_SPAN_FOOTNOTE_REF_DETAIL*) detail;
+            buf_str(b, " ");
+            buf_u32(b, d->id);
+            buf_str(b, " ");
+            buf_u32(b, d->ref_id);
+            buf_str(b, " ");
+            append_attr(b, &d->label);
+            break;
+        }
+        default:
+            break;
+    }
     buf_str(b, "\n");
     return 0;
 }

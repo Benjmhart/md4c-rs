@@ -204,9 +204,74 @@ impl MdParser for RecordingVisitor {
         0
     }
 
-    fn leave_block(&mut self, ty: BlockType, _detail: &BlockDetail) -> i32 {
+    fn leave_block(&mut self, ty: BlockType, detail: &BlockDetail) -> i32 {
         self.w("B-");
         self.wu(ty as u32);
+        match detail {
+            BlockDetail::Ul(d) => {
+                self.w(" ");
+                self.wi(d.is_tight as i32);
+                self.w(" ");
+                self.wu(d.mark as u32);
+            }
+            BlockDetail::Ol(d) => {
+                self.w(" ");
+                self.wu(d.start);
+                self.w(" ");
+                self.wi(d.is_tight as i32);
+                self.w(" ");
+                self.wu(d.mark_delimiter as u32);
+            }
+            BlockDetail::Li(d) => {
+                self.w(" ");
+                self.wi(d.is_task as i32);
+                self.w(" ");
+                self.wu(d.task_mark as u32);
+                self.w(" ");
+                self.wu(d.task_mark_offset as u32);
+            }
+            BlockDetail::H(d) => {
+                self.w(" ");
+                self.wu(d.level);
+            }
+            BlockDetail::Code(d) => {
+                self.w(" ");
+                self.wu(d.fence_char as u32);
+                self.w(" ");
+                self.attr(&d.info);
+                self.w(" ");
+                self.attr(&d.lang);
+            }
+            BlockDetail::Table(d) => {
+                self.w(" ");
+                self.wu(d.col_count);
+                self.w(" ");
+                self.wu(d.head_row_count);
+                self.w(" ");
+                self.wu(d.body_row_count);
+            }
+            BlockDetail::Td(d) => {
+                self.w(" ");
+                self.wu(d.align as u32);
+            }
+            BlockDetail::Admonition(d) => {
+                self.w(" ");
+                self.attr(&d.type_);
+            }
+            BlockDetail::FootnoteDef(d) => {
+                self.w(" ");
+                self.wu(d.id);
+                self.w(" ");
+                self.wu(d.ref_count);
+                self.w(" ");
+                self.attr(&d.label);
+            }
+            BlockDetail::Blank(d) => {
+                self.w(" ");
+                self.wu(d.line_count);
+            }
+            BlockDetail::None => {}
+        }
         self.w("\n");
         0
     }
@@ -247,9 +312,38 @@ impl MdParser for RecordingVisitor {
         0
     }
 
-    fn leave_span(&mut self, ty: SpanType, _detail: &SpanDetail) -> i32 {
+    fn leave_span(&mut self, ty: SpanType, detail: &SpanDetail) -> i32 {
         self.w("S-");
         self.wu(ty as u32);
+        match detail {
+            SpanDetail::A(d) => {
+                self.w(" ");
+                self.wi(d.is_autolink as i32);
+                self.w(" ");
+                self.attr(&d.href);
+                self.w(" ");
+                self.attr(&d.title);
+            }
+            SpanDetail::Img(d) => {
+                self.w(" ");
+                self.attr(&d.src);
+                self.w(" ");
+                self.attr(&d.title);
+            }
+            SpanDetail::Wikilink(d) => {
+                self.w(" ");
+                self.attr(&d.target);
+            }
+            SpanDetail::FootnoteRef(d) => {
+                self.w(" ");
+                self.wu(d.id);
+                self.w(" ");
+                self.wu(d.ref_id);
+                self.w(" ");
+                self.attr(&d.label);
+            }
+            SpanDetail::None => {}
+        }
         self.w("\n");
         0
     }
