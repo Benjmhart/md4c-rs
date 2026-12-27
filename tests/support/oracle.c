@@ -448,6 +448,88 @@ oracle_events(const char* input, size_t size, unsigned parser_flags, char** out,
     return ret;
 }
 
+typedef struct ABORT_STATE_tag ABORT_STATE;
+struct ABORT_STATE_tag {
+    BUF b;
+    size_t count;
+    size_t abort_at;
+    int abort_code;
+};
+
+static int
+abort_check(ABORT_STATE* s)
+{
+    s->count++;
+    return (s->count == s->abort_at) ? s->abort_code : 0;
+}
+
+static int
+abort_enter_block_cb(MD_BLOCKTYPE type, void* detail, void* userdata)
+{
+    ABORT_STATE* s = (ABORT_STATE*) userdata;
+    enter_block_cb(type, detail, &s->b);
+    return abort_check(s);
+}
+
+static int
+abort_leave_block_cb(MD_BLOCKTYPE type, void* detail, void* userdata)
+{
+    ABORT_STATE* s = (ABORT_STATE*) userdata;
+    leave_block_cb(type, detail, &s->b);
+    return abort_check(s);
+}
+
+static int
+abort_enter_span_cb(MD_SPANTYPE type, void* detail, void* userdata)
+{
+    ABORT_STATE* s = (ABORT_STATE*) userdata;
+    enter_span_cb(type, detail, &s->b);
+    return abort_check(s);
+}
+
+static int
+abort_leave_span_cb(MD_SPANTYPE type, void* detail, void* userdata)
+{
+    ABORT_STATE* s = (ABORT_STATE*) userdata;
+    leave_span_cb(type, detail, &s->b);
+    return abort_check(s);
+}
+
+static int
+abort_text_cb(MD_TEXTTYPE type, const MD_CHAR* text, MD_SIZE size, void* userdata)
+{
+    ABORT_STATE* s = (ABORT_STATE*) userdata;
+    text_cb(type, text, size, &s->b);
+    return abort_check(s);
+}
+
+int
+oracle_events_abort(const char* input, size_t size, unsigned parser_flags,
+                    size_t abort_at, int abort_code, char** out, size_t* out_size)
+{
+    MD_PARSER parser;
+    ABORT_STATE s;
+    int ret;
+
+    memset(&s, 0, sizeof(s));
+    s.abort_at = abort_at;
+    s.abort_code = abort_code;
+
+    memset(&parser, 0, sizeof(parser));
+    parser.flags = parser_flags;
+    parser.enter_block = abort_enter_block_cb;
+    parser.leave_block = abort_leave_block_cb;
+    parser.enter_span = abort_enter_span_cb;
+    parser.leave_span = abort_leave_span_cb;
+    parser.text = abort_text_cb;
+
+    ret = md_parse(input, (MD_SIZE) size, &parser, (void*) &s);
+
+    *out = s.b.data;
+    *out_size = s.b.size;
+    return ret;
+}
+
 struct HTML_SINK {
     char* data;
     size_t size;

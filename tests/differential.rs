@@ -319,3 +319,73 @@ fn entity_lookup_matches_c() {
         assert_eq!(md4c_rs::entity_lookup(empty_or_unterminated), None);
     }
 }
+
+#[test]
+fn callback_abort_matches_c() {
+    const ALL_PARSER_FLAGS: u32 = MD_FLAG_COLLAPSEWHITESPACE
+        | MD_FLAG_PERMISSIVEATXHEADERS
+        | MD_FLAG_PERMISSIVEURLAUTOLINKS
+        | MD_FLAG_PERMISSIVEEMAILAUTOLINKS
+        | MD_FLAG_NOINDENTEDCODEBLOCKS
+        | MD_FLAG_NOHTMLBLOCKS
+        | MD_FLAG_NOHTMLSPANS
+        | MD_FLAG_TABLES
+        | MD_FLAG_STRIKETHROUGH
+        | MD_FLAG_PERMISSIVEWWWAUTOLINKS
+        | MD_FLAG_TASKLISTS
+        | MD_FLAG_LATEXMATHSPANS
+        | MD_FLAG_WIKILINKS
+        | MD_FLAG_UNDERLINE
+        | MD_FLAG_HARD_SOFT_BREAKS
+        | MD_FLAG_SPOILERS
+        | MD_FLAG_SUPERSCRIPTS
+        | MD_FLAG_SUBSCRIPTS
+        | MD_FLAG_ADMONITIONS
+        | MD_FLAG_FOOTNOTES
+        | MD_FLAG_HIGHLIGHT
+        | MD_FLAG_PRESERVEBLANKLINES
+        | MD_FLAG_INSERT;
+
+    let doc: &[u8] = concat!(
+        "# Heading\n\n\n",
+        "> [!NOTE]\n> Quoted text with *em*, **strong**, _u_, ++ins++, ~~del~~, ",
+        "||spoiler||, ^sup^, ~sub~, ==mark==, `code`, $math$, $$disp$$, ",
+        "[[wiki|target]], [link](https://example.com \"t\"), ",
+        "![alt](img.png \"it\"), &amp;, \0, <b>raw</b>, a  \nb\nc, and [^fn].\n\n",
+        "- [x] task\n- [ ] open\n\n",
+        "1. ordered\n\n",
+        "---\n\n",
+        "```rust\nfn main() {}\n```\n\n",
+        "<div>html</div>\n\n",
+        "| a | b |\n| :--- | ---: |\n| 1 | 2 |\n\n",
+        "[^fn]: footnote body\n"
+    )
+    .as_bytes();
+
+    let (full_r, rr) = rust_events(doc, ALL_PARSER_FLAGS);
+    let (full_c, cr) = c_events(doc, ALL_PARSER_FLAGS);
+    assert_eq!(rr, 0);
+    assert_eq!(cr, 0);
+    assert_eq!(full_r, full_c, "full event stream must match C before abort tests");
+
+    let n_events = full_r.iter().filter(|&&b| b == b'\n').count();
+    assert!(n_events > 50, "expected rich event stream, got {n_events}");
+
+    for abort_at in 1..=n_events {
+        for abort_code in [1, 42, -1, -7] {
+            let (re, rret) = rust_events_abort(doc, ALL_PARSER_FLAGS, abort_at, abort_code);
+            let (ce, cret) = c_events_abort(doc, ALL_PARSER_FLAGS, abort_at, abort_code);
+            assert_eq!(
+                rret, cret,
+                "abort return mismatch at event {abort_at} code {abort_code}: rust={rret} c={cret}"
+            );
+            assert_eq!(
+                re,
+                ce,
+                "abort event prefix mismatch at event {abort_at} code {abort_code}:\nrust: {}\nc:    {}",
+                String::from_utf8_lossy(&re),
+                String::from_utf8_lossy(&ce)
+            );
+        }
+    }
+}
