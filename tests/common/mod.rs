@@ -352,9 +352,7 @@ impl MdParser for RecordingVisitor {
         self.w("T");
         self.wu(ty as u32);
         self.w(" ");
-        if ty != TextType::Nullchar {
-            self.hex(text);
-        }
+        self.hex(text);
         self.w("\n");
         0
     }

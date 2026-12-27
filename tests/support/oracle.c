@@ -420,12 +420,7 @@ text_cb(MD_TEXTTYPE type, const MD_CHAR* text, MD_SIZE size, void* userdata)
     buf_str(b, "T");
     buf_u32(b, (unsigned) type);
     buf_str(b, " ");
-    if(type == MD_TEXT_NULLCHAR) {
-        /* MD4C reports NULLCHAR with size 1 but an empty string; record no
-         * bytes so the Rust side (empty slice) matches. */
-    } else {
-        buf_hex(b, (const unsigned char*) text, size);
-    }
+    buf_hex(b, (const unsigned char*) text, size);
     buf_str(b, "\n");
     return 0;
 }

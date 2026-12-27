@@ -245,3 +245,25 @@ fn callback_abort_is_typed() {
         Err(MdError::Aborted(-7))
     );
 }
+
+#[test]
+fn nullchar_text_payload_matches_c() {
+    let cases: &[&[u8]] = &[b"\0", b"a\0b", b"`a\0b`"];
+    for &input in cases {
+        let (rust_e, rust_eret) = rust_events(input, 0);
+        let (c_e, c_eret) = c_events(input, 0);
+        assert_eq!(rust_eret, c_eret, "events ret for {input:?}");
+        assert_eq!(
+            rust_e,
+            c_e,
+            "events differ for {input:?}:\nrust: {}\nc:    {}",
+            String::from_utf8_lossy(&rust_e),
+            String::from_utf8_lossy(&c_e)
+        );
+
+        let (rust_h, rust_ret) = rust_html(input, 0, 0);
+        let (c_h, c_ret) = c_html(input, 0, 0);
+        assert_eq!(rust_ret, c_ret, "html ret for {input:?}");
+        assert_eq!(rust_h, c_h, "html differ for {input:?}");
+    }
+}
