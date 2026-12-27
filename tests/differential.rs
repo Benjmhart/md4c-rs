@@ -430,7 +430,10 @@ fn callback_abort_matches_c() {
     let (full_c, cr) = c_events(doc, ALL_PARSER_FLAGS);
     assert_eq!(rr, 0);
     assert_eq!(cr, 0);
-    assert_eq!(full_r, full_c, "full event stream must match C before abort tests");
+    assert_eq!(
+        full_r, full_c,
+        "full event stream must match C before abort tests"
+    );
 
     let n_events = full_r.iter().filter(|&&b| b == b'\n').count();
     assert!(n_events > 50, "expected rich event stream, got {n_events}");
