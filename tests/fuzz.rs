@@ -60,7 +60,10 @@ fn pathological() {
     ));
     cases.push((("> ".repeat(50000) + "a").into_bytes(), 0));
     cases.push((
-        ("e`".to_string() + &(1..1000).map(|_| "`").collect::<String>()).into_bytes(),
+        (1..1000)
+            .map(|x| format!("e{}", "`".repeat(x)))
+            .collect::<String>()
+            .into_bytes(),
         0,
     ));
     cases.push(("[t](/u) ".repeat(50000).into_bytes(), 0));
@@ -109,6 +112,28 @@ fn pathological() {
         0,
     ));
     cases.push((
+        (1..20000 * 16)
+            .map(|x| format!("[{x}]: u\n"))
+            .collect::<String>()
+            .into_bytes()
+            .into_iter()
+            .chain("[0] ".repeat(20000).into_bytes())
+            .collect(),
+        0,
+    ));
+    cases.push((
+        (0..1000)
+            .map(|x| format!("{}* a\n", "  ".repeat(x)))
+            .collect::<String>()
+            .into_bytes(),
+        0,
+    ));
+    cases.push((
+        ("th|".repeat(10000) + "\n" + &"-|".repeat(10000) + "\n" + &"td\n".repeat(10000))
+            .into_bytes(),
+        MD_FLAG_TABLES,
+    ));
+    cases.push((
         ("www.xx.xx#(".repeat(20000) + "[x]()").into_bytes(),
         MD_FLAG_PERMISSIVEAUTOLINKS,
     ));
@@ -116,6 +141,8 @@ fn pathological() {
     for (input, flags) in cases {
         check(&input, flags, 0).unwrap_or_else(|e| panic!("pathological case failed: {e}"));
     }
+    check("\u{feff}foo".as_bytes(), 0, MD_HTML_FLAG_SKIP_UTF8_BOM)
+        .unwrap_or_else(|e| panic!("pathological U+FEFF BOM skip case failed: {e}"));
 }
 
 struct Rng(u64);
