@@ -3518,7 +3518,7 @@ fn md_analyze_permissive_autolink(ctx: &mut Ctx, mark_index: usize) {
             let (codepoint, char_size) = decode_utf8(ctx.text, off);
             if is_unicode_whitespace(codepoint)
                 || codepoint == b'<' as u32
-                || codepoint < 0x20
+                || (codepoint as i32) < 0x20
                 || codepoint == 0x7f
             {
                 break;
