@@ -267,3 +267,55 @@ fn nullchar_text_payload_matches_c() {
         assert_eq!(rust_h, c_h, "html differ for {input:?}");
     }
 }
+
+#[test]
+fn entity_lookup_matches_c() {
+    let src = std::fs::read_to_string("upstream/src/entity.c").expect("read entity.c");
+    let mut names: Vec<Vec<u8>> = Vec::new();
+    for line in src.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("{ \"") {
+            if let Some(end) = rest.find('"') {
+                let name = &rest[..end];
+                if name.starts_with('&') && name.ends_with(';') {
+                    names.push(name.as_bytes().to_vec());
+                }
+            }
+        }
+    }
+    assert_eq!(names.len(), 2125, "unexpected entity count in entity.c");
+
+    for name in &names {
+        let rust = md4c_rs::entity_lookup(name);
+        let c = c_entity_lookup(name);
+        assert!(rust.is_some(), "missing entity {name:?}");
+        assert_eq!(rust, c, "entity_lookup mismatch for {name:?}");
+    }
+
+    let len48 = format!("&{};", "a".repeat(48));
+    let len50 = format!("&{};", "a".repeat(50));
+    let miss_cases: &[&[u8]] = &[
+        b"&notanentity;",
+        b"&;",
+        b"&a;",
+        b"&AMPx;",
+        b"&amp;x",
+        b"&AElig;extra",
+        b"amp;",
+        b"&\xff;",
+        b"&aelig;",
+        len48.as_bytes(),
+        len50.as_bytes(),
+    ];
+    for &q in miss_cases {
+        assert_eq!(
+            md4c_rs::entity_lookup(q),
+            c_entity_lookup(q),
+            "entity_lookup mismatch for {q:?}"
+        );
+    }
+
+    for &empty_or_unterminated in &[b"" as &[u8], b"&", b"&a", b"&amp", b"&amp;\0x"] {
+        assert_eq!(md4c_rs::entity_lookup(empty_or_unterminated), None);
+    }
+}

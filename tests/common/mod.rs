@@ -24,6 +24,7 @@ extern "C" {
         out_size: *mut usize,
     ) -> i32;
     fn oracle_free(ptr: *mut u8);
+    fn oracle_entity_lookup(name: *const u8, size: usize, cp0: *mut u32, cp1: *mut u32) -> i32;
 }
 
 pub fn c_html(input: &[u8], parser_flags: u32, renderer_flags: u32) -> (Vec<u8>, i32) {
@@ -78,6 +79,18 @@ pub fn c_events(input: &[u8], parser_flags: u32) -> (Vec<u8>, i32) {
         v
     };
     (buf, ret)
+}
+
+pub fn c_entity_lookup(name: &[u8]) -> Option<(u32, u32)> {
+    let mut cp0: u32 = 0;
+    let mut cp1: u32 = 0;
+    // SAFETY: `name` is valid for `name.len()` bytes and `cp0`/`cp1` are valid out-params.
+    let found = unsafe { oracle_entity_lookup(name.as_ptr(), name.len(), &mut cp0, &mut cp1) };
+    if found != 0 {
+        Some((cp0, cp1))
+    } else {
+        None
+    }
 }
 
 /// A visitor that records the event stream in the same format as the C oracle.

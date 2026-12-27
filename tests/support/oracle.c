@@ -23,6 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "entity.h"
 #include "md4c.h"
 #include "md4c-html.h"
 
@@ -484,4 +485,15 @@ void
 oracle_free(void* ptr)
 {
     free(ptr);
+}
+
+int
+oracle_entity_lookup(const char* name, size_t size, unsigned* cp0, unsigned* cp1)
+{
+    const ENTITY* ent = entity_lookup(name, size);
+    if(ent == NULL)
+        return 0;
+    *cp0 = ent->codepoints[0];
+    *cp1 = ent->codepoints[1];
+    return 1;
 }
