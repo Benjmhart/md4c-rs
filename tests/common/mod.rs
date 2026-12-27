@@ -23,7 +23,17 @@ extern "C" {
         out: *mut *mut u8,
         out_size: *mut usize,
     ) -> i32;
+    fn oracle_events_abort(
+        input: *const u8,
+        size: usize,
+        parser_flags: u32,
+        abort_at: usize,
+        abort_code: i32,
+        out: *mut *mut u8,
+        out_size: *mut usize,
+    ) -> i32;
     fn oracle_free(ptr: *mut u8);
+    fn oracle_entity_lookup(name: *const u8, size: usize, cp0: *mut u32, cp1: *mut u32) -> i32;
 }
 
 pub fn c_html(input: &[u8], parser_flags: u32, renderer_flags: u32) -> (Vec<u8>, i32) {
@@ -78,6 +88,18 @@ pub fn c_events(input: &[u8], parser_flags: u32) -> (Vec<u8>, i32) {
         v
     };
     (buf, ret)
+}
+
+pub fn c_entity_lookup(name: &[u8]) -> Option<(u32, u32)> {
+    let mut cp0: u32 = 0;
+    let mut cp1: u32 = 0;
+    // SAFETY: `name` is valid for `name.len()` bytes and `cp0`/`cp1` are valid out-params.
+    let found = unsafe { oracle_entity_lookup(name.as_ptr(), name.len(), &mut cp0, &mut cp1) };
+    if found != 0 {
+        Some((cp0, cp1))
+    } else {
+        None
+    }
 }
 
 /// A visitor that records the event stream in the same format as the C oracle.
@@ -352,9 +374,7 @@ impl MdParser for RecordingVisitor {
         self.w("T");
         self.wu(ty as u32);
         self.w(" ");
-        if ty != TextType::Nullchar {
-            self.hex(text);
-        }
+        self.hex(text);
         self.w("\n");
         0
     }
@@ -374,5 +394,98 @@ pub fn rust_events(input: &[u8], parser_flags: u32) -> (Vec<u8>, i32) {
         Ok(()) => (rec.out, 0),
         Err(MdError::Aborted(v)) => (rec.out, v),
         Err(MdError::OutOfMemory) => (rec.out, -1),
+    }
+}
+
+pub fn c_events_abort(
+    input: &[u8],
+    parser_flags: u32,
+    abort_at: usize,
+    abort_code: i32,
+) -> (Vec<u8>, i32) {
+    let mut out: *mut u8 = std::ptr::null_mut();
+    let mut out_size: usize = 0;
+    // SAFETY: see c_html.
+    let ret = unsafe {
+        oracle_events_abort(
+            input.as_ptr(),
+            input.len(),
+            parser_flags,
+            abort_at,
+            abort_code,
+            &mut out,
+            &mut out_size,
+        )
+    };
+    // SAFETY: see c_html.
+    let buf = unsafe {
+        let v = if out.is_null() {
+            Vec::new()
+        } else {
+            std::slice::from_raw_parts(out, out_size).to_vec()
+        };
+        oracle_free(out);
+        v
+    };
+    (buf, ret)
+}
+
+pub struct AbortingVisitor {
+    rec: RecordingVisitor,
+    count: usize,
+    abort_at: usize,
+    abort_code: i32,
+}
+
+impl AbortingVisitor {
+    fn tick(&mut self) -> i32 {
+        self.count += 1;
+        if self.count == self.abort_at {
+            self.abort_code
+        } else {
+            0
+        }
+    }
+}
+
+impl MdParser for AbortingVisitor {
+    fn enter_block(&mut self, ty: BlockType, detail: &BlockDetail) -> i32 {
+        let _ = self.rec.enter_block(ty, detail);
+        self.tick()
+    }
+    fn leave_block(&mut self, ty: BlockType, detail: &BlockDetail) -> i32 {
+        let _ = self.rec.leave_block(ty, detail);
+        self.tick()
+    }
+    fn enter_span(&mut self, ty: SpanType, detail: &SpanDetail) -> i32 {
+        let _ = self.rec.enter_span(ty, detail);
+        self.tick()
+    }
+    fn leave_span(&mut self, ty: SpanType, detail: &SpanDetail) -> i32 {
+        let _ = self.rec.leave_span(ty, detail);
+        self.tick()
+    }
+    fn text<'a>(&mut self, ty: TextType, text: &'a [u8]) -> i32 {
+        let _ = self.rec.text(ty, text);
+        self.tick()
+    }
+}
+
+pub fn rust_events_abort(
+    input: &[u8],
+    parser_flags: u32,
+    abort_at: usize,
+    abort_code: i32,
+) -> (Vec<u8>, i32) {
+    let mut vis = AbortingVisitor {
+        rec: RecordingVisitor::new(),
+        count: 0,
+        abort_at,
+        abort_code,
+    };
+    match md4c_rs::parse(input, parser_flags, &mut vis) {
+        Ok(()) => (vis.rec.out, 0),
+        Err(MdError::Aborted(v)) => (vis.rec.out, v),
+        Err(MdError::OutOfMemory) => (vis.rec.out, -1),
     }
 }

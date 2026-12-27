@@ -68,10 +68,11 @@ fn parse_spec_file(path: &str) -> Vec<SpecCase> {
                     // Closing fence.
                     if state >= 2 {
                         example += 1;
-                        let markdown = markdown_lines
-                            .join("\n")
-                            .replace('\u{2192}', "\t")
-                            .into_bytes();
+                        let mut md = markdown_lines.join("\n").replace('\u{2192}', "\t");
+                        if !markdown_lines.is_empty() {
+                            md.push('\n');
+                        }
+                        let markdown = md.into_bytes();
                         let mut parser_flags = 0u32;
                         let mut renderer_flags = 0u32;
                         for c in &cmdline_lines {
@@ -196,30 +197,69 @@ fn differential_spec() {
 /// codepoints render as U+FFFD).
 #[test]
 fn invalid_utf8_matches_c() {
+    const ALL_PARSER_FLAGS: u32 = MD_FLAG_COLLAPSEWHITESPACE
+        | MD_FLAG_PERMISSIVEATXHEADERS
+        | MD_FLAG_PERMISSIVEURLAUTOLINKS
+        | MD_FLAG_PERMISSIVEEMAILAUTOLINKS
+        | MD_FLAG_NOINDENTEDCODEBLOCKS
+        | MD_FLAG_NOHTMLBLOCKS
+        | MD_FLAG_NOHTMLSPANS
+        | MD_FLAG_TABLES
+        | MD_FLAG_STRIKETHROUGH
+        | MD_FLAG_PERMISSIVEWWWAUTOLINKS
+        | MD_FLAG_TASKLISTS
+        | MD_FLAG_LATEXMATHSPANS
+        | MD_FLAG_WIKILINKS
+        | MD_FLAG_UNDERLINE
+        | MD_FLAG_HARD_SOFT_BREAKS
+        | MD_FLAG_SPOILERS
+        | MD_FLAG_SUPERSCRIPTS
+        | MD_FLAG_SUBSCRIPTS
+        | MD_FLAG_ADMONITIONS
+        | MD_FLAG_FOOTNOTES
+        | MD_FLAG_HIGHLIGHT
+        | MD_FLAG_PRESERVEBLANKLINES
+        | MD_FLAG_INSERT;
+
     let cases: &[&[u8]] = &[
         b"\xff\xfe\x80",
         b"a\xc3\x28b",       // truncated 2-byte sequence
         b"\xed\xa0\x80",     // UTF-16 surrogate half
         b"\xf4\x90\x80\x80", // above U+10FFFF
         b"\xc0\xaf",         // overlong encoding
+        b"&#0;",
+        b"&#x0;",
+        b"&#xd800;",
+        b"&#xdfff;",
+        b"&#x110000;",
+        b"&#9999999;",
+        b"[a](&#0; \"&#xd800;\")",
+        b"```&#x110000;\nx\n```",
     ];
     for &input in cases {
-        let (rust_h, rust_ret) = rust_html(input, 0, 0);
-        let (c_h, c_ret) = c_html(input, 0, 0);
-        assert_eq!(rust_ret, c_ret, "html ret for {input:?}");
-        assert_eq!(rust_h, c_h, "html for {input:?}");
+        for pflags in [0, ALL_PARSER_FLAGS] {
+            for rflags in [0, MD_HTML_FLAG_VERBATIM_ENTITIES, MD_HTML_FLAG_XHTML] {
+                let (rust_h, rust_ret) = rust_html(input, pflags, rflags);
+                let (c_h, c_ret) = c_html(input, pflags, rflags);
+                assert_eq!(
+                    rust_ret, c_ret,
+                    "html ret for {input:?} pf={pflags:#x} rf={rflags:#x}"
+                );
+                assert_eq!(
+                    rust_h, c_h,
+                    "html for {input:?} pf={pflags:#x} rf={rflags:#x}"
+                );
+                assert!(
+                    md4c_rs::to_html(input, pflags, rflags).is_ok(),
+                    "to_html for {input:?} pf={pflags:#x} rf={rflags:#x}"
+                );
+            }
 
-        let (rust_e, rust_eret) = rust_events(input, 0);
-        let (c_e, c_eret) = c_events(input, 0);
-        assert_eq!(rust_eret, c_eret, "events ret for {input:?}");
-        assert_eq!(rust_e, c_e, "events for {input:?}");
-
-        // The typed API reports success; it never rejects or panics on
-        // invalid UTF-8 (C treats the input as raw bytes).
-        assert!(
-            md4c_rs::to_html(input, 0, 0).is_ok(),
-            "to_html for {input:?}"
-        );
+            let (rust_e, rust_eret) = rust_events(input, pflags);
+            let (c_e, c_eret) = c_events(input, pflags);
+            assert_eq!(rust_eret, c_eret, "events ret for {input:?} pf={pflags:#x}");
+            assert_eq!(rust_e, c_e, "events for {input:?} pf={pflags:#x}");
+        }
     }
 }
 
@@ -244,4 +284,175 @@ fn callback_abort_is_typed() {
         md4c_rs::parse(b"x", 0, &mut AbortVisitor { value: -7 }),
         Err(MdError::Aborted(-7))
     );
+}
+
+#[test]
+fn nullchar_text_payload_matches_c() {
+    let cases: &[&[u8]] = &[b"\0", b"a\0b", b"`a\0b`"];
+    for &input in cases {
+        let (rust_e, rust_eret) = rust_events(input, 0);
+        let (c_e, c_eret) = c_events(input, 0);
+        assert_eq!(rust_eret, c_eret, "events ret for {input:?}");
+        assert_eq!(
+            rust_e,
+            c_e,
+            "events differ for {input:?}:\nrust: {}\nc:    {}",
+            String::from_utf8_lossy(&rust_e),
+            String::from_utf8_lossy(&c_e)
+        );
+
+        let (rust_h, rust_ret) = rust_html(input, 0, 0);
+        let (c_h, c_ret) = c_html(input, 0, 0);
+        assert_eq!(rust_ret, c_ret, "html ret for {input:?}");
+        assert_eq!(rust_h, c_h, "html differ for {input:?}");
+    }
+}
+
+#[test]
+fn permissive_autolink_invalid_utf8_tail_matches_c() {
+    let cases: &[(&[u8], u32)] = &[
+        (b"www.a.b/\xa1", MD_FLAG_PERMISSIVEWWWAUTOLINKS),
+        (b"http://a.b/\xff", MD_FLAG_PERMISSIVEURLAUTOLINKS),
+    ];
+    for &(input, flags) in cases {
+        let (rust_h, rust_ret) = rust_html(input, flags, 0);
+        let (c_h, c_ret) = c_html(input, flags, 0);
+        assert_eq!(rust_ret, c_ret, "html ret for {input:?}");
+        assert_eq!(
+            rust_h,
+            c_h,
+            "html differ for {input:?}:\nrust: {:?}\nc:    {:?}",
+            String::from_utf8_lossy(&rust_h),
+            String::from_utf8_lossy(&c_h)
+        );
+        let (rust_e, rust_eret) = rust_events(input, flags);
+        let (c_e, c_eret) = c_events(input, flags);
+        assert_eq!(rust_eret, c_eret, "events ret for {input:?}");
+        assert_eq!(rust_e, c_e, "events differ for {input:?}");
+    }
+}
+
+#[test]
+fn entity_lookup_matches_c() {
+    let src = std::fs::read_to_string("upstream/src/entity.c").expect("read entity.c");
+    let mut names: Vec<Vec<u8>> = Vec::new();
+    for line in src.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("{ \"") {
+            if let Some(end) = rest.find('"') {
+                let name = &rest[..end];
+                if name.starts_with('&') && name.ends_with(';') {
+                    names.push(name.as_bytes().to_vec());
+                }
+            }
+        }
+    }
+    assert_eq!(names.len(), 2125, "unexpected entity count in entity.c");
+
+    for name in &names {
+        let rust = md4c_rs::entity_lookup(name);
+        let c = c_entity_lookup(name);
+        assert!(rust.is_some(), "missing entity {name:?}");
+        assert_eq!(rust, c, "entity_lookup mismatch for {name:?}");
+    }
+
+    let len48 = format!("&{};", "a".repeat(48));
+    let len50 = format!("&{};", "a".repeat(50));
+    let miss_cases: &[&[u8]] = &[
+        b"&notanentity;",
+        b"&;",
+        b"&a;",
+        b"&AMPx;",
+        b"&amp;x",
+        b"&AElig;extra",
+        b"amp;",
+        b"&\xff;",
+        b"&aelig;",
+        len48.as_bytes(),
+        len50.as_bytes(),
+    ];
+    for &q in miss_cases {
+        assert_eq!(
+            md4c_rs::entity_lookup(q),
+            c_entity_lookup(q),
+            "entity_lookup mismatch for {q:?}"
+        );
+    }
+
+    for &empty_or_unterminated in &[b"" as &[u8], b"&", b"&a", b"&amp", b"&amp;\0x"] {
+        assert_eq!(md4c_rs::entity_lookup(empty_or_unterminated), None);
+    }
+}
+
+#[test]
+fn callback_abort_matches_c() {
+    const ALL_PARSER_FLAGS: u32 = MD_FLAG_COLLAPSEWHITESPACE
+        | MD_FLAG_PERMISSIVEATXHEADERS
+        | MD_FLAG_PERMISSIVEURLAUTOLINKS
+        | MD_FLAG_PERMISSIVEEMAILAUTOLINKS
+        | MD_FLAG_NOINDENTEDCODEBLOCKS
+        | MD_FLAG_NOHTMLBLOCKS
+        | MD_FLAG_NOHTMLSPANS
+        | MD_FLAG_TABLES
+        | MD_FLAG_STRIKETHROUGH
+        | MD_FLAG_PERMISSIVEWWWAUTOLINKS
+        | MD_FLAG_TASKLISTS
+        | MD_FLAG_LATEXMATHSPANS
+        | MD_FLAG_WIKILINKS
+        | MD_FLAG_UNDERLINE
+        | MD_FLAG_HARD_SOFT_BREAKS
+        | MD_FLAG_SPOILERS
+        | MD_FLAG_SUPERSCRIPTS
+        | MD_FLAG_SUBSCRIPTS
+        | MD_FLAG_ADMONITIONS
+        | MD_FLAG_FOOTNOTES
+        | MD_FLAG_HIGHLIGHT
+        | MD_FLAG_PRESERVEBLANKLINES
+        | MD_FLAG_INSERT;
+
+    let doc: &[u8] = concat!(
+        "# Heading\n\n\n",
+        "> [!NOTE]\n> Quoted text with *em*, **strong**, _u_, ++ins++, ~~del~~, ",
+        "||spoiler||, ^sup^, ~sub~, ==mark==, `code`, $math$, $$disp$$, ",
+        "[[wiki|target]], [link](https://example.com \"t\"), ",
+        "![alt](img.png \"it\"), &amp;, \0, <b>raw</b>, a  \nb\nc, and [^fn].\n\n",
+        "- [x] task\n- [ ] open\n\n",
+        "1. ordered\n\n",
+        "---\n\n",
+        "```rust\nfn main() {}\n```\n\n",
+        "<div>html</div>\n\n",
+        "| a | b |\n| :--- | ---: |\n| 1 | 2 |\n\n",
+        "[^fn]: footnote body\n"
+    )
+    .as_bytes();
+
+    let (full_r, rr) = rust_events(doc, ALL_PARSER_FLAGS);
+    let (full_c, cr) = c_events(doc, ALL_PARSER_FLAGS);
+    assert_eq!(rr, 0);
+    assert_eq!(cr, 0);
+    assert_eq!(
+        full_r, full_c,
+        "full event stream must match C before abort tests"
+    );
+
+    let n_events = full_r.iter().filter(|&&b| b == b'\n').count();
+    assert!(n_events > 50, "expected rich event stream, got {n_events}");
+
+    for abort_at in 1..=n_events {
+        for abort_code in [1, 42, -1, -7] {
+            let (re, rret) = rust_events_abort(doc, ALL_PARSER_FLAGS, abort_at, abort_code);
+            let (ce, cret) = c_events_abort(doc, ALL_PARSER_FLAGS, abort_at, abort_code);
+            assert_eq!(
+                rret, cret,
+                "abort return mismatch at event {abort_at} code {abort_code}: rust={rret} c={cret}"
+            );
+            assert_eq!(
+                re,
+                ce,
+                "abort event prefix mismatch at event {abort_at} code {abort_code}:\nrust: {}\nc:    {}",
+                String::from_utf8_lossy(&re),
+                String::from_utf8_lossy(&ce)
+            );
+        }
+    }
 }

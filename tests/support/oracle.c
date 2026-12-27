@@ -23,6 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "entity.h"
 #include "md4c.h"
 #include "md4c-html.h"
 
@@ -420,12 +421,7 @@ text_cb(MD_TEXTTYPE type, const MD_CHAR* text, MD_SIZE size, void* userdata)
     buf_str(b, "T");
     buf_u32(b, (unsigned) type);
     buf_str(b, " ");
-    if(type == MD_TEXT_NULLCHAR) {
-        /* MD4C reports NULLCHAR with size 1 but an empty string; record no
-         * bytes so the Rust side (empty slice) matches. */
-    } else {
-        buf_hex(b, (const unsigned char*) text, size);
-    }
+    buf_hex(b, (const unsigned char*) text, size);
     buf_str(b, "\n");
     return 0;
 }
@@ -449,6 +445,88 @@ oracle_events(const char* input, size_t size, unsigned parser_flags, char** out,
 
     *out = b.data;
     *out_size = b.size;
+    return ret;
+}
+
+typedef struct ABORT_STATE_tag ABORT_STATE;
+struct ABORT_STATE_tag {
+    BUF b;
+    size_t count;
+    size_t abort_at;
+    int abort_code;
+};
+
+static int
+abort_check(ABORT_STATE* s)
+{
+    s->count++;
+    return (s->count == s->abort_at) ? s->abort_code : 0;
+}
+
+static int
+abort_enter_block_cb(MD_BLOCKTYPE type, void* detail, void* userdata)
+{
+    ABORT_STATE* s = (ABORT_STATE*) userdata;
+    enter_block_cb(type, detail, &s->b);
+    return abort_check(s);
+}
+
+static int
+abort_leave_block_cb(MD_BLOCKTYPE type, void* detail, void* userdata)
+{
+    ABORT_STATE* s = (ABORT_STATE*) userdata;
+    leave_block_cb(type, detail, &s->b);
+    return abort_check(s);
+}
+
+static int
+abort_enter_span_cb(MD_SPANTYPE type, void* detail, void* userdata)
+{
+    ABORT_STATE* s = (ABORT_STATE*) userdata;
+    enter_span_cb(type, detail, &s->b);
+    return abort_check(s);
+}
+
+static int
+abort_leave_span_cb(MD_SPANTYPE type, void* detail, void* userdata)
+{
+    ABORT_STATE* s = (ABORT_STATE*) userdata;
+    leave_span_cb(type, detail, &s->b);
+    return abort_check(s);
+}
+
+static int
+abort_text_cb(MD_TEXTTYPE type, const MD_CHAR* text, MD_SIZE size, void* userdata)
+{
+    ABORT_STATE* s = (ABORT_STATE*) userdata;
+    text_cb(type, text, size, &s->b);
+    return abort_check(s);
+}
+
+int
+oracle_events_abort(const char* input, size_t size, unsigned parser_flags,
+                    size_t abort_at, int abort_code, char** out, size_t* out_size)
+{
+    MD_PARSER parser;
+    ABORT_STATE s;
+    int ret;
+
+    memset(&s, 0, sizeof(s));
+    s.abort_at = abort_at;
+    s.abort_code = abort_code;
+
+    memset(&parser, 0, sizeof(parser));
+    parser.flags = parser_flags;
+    parser.enter_block = abort_enter_block_cb;
+    parser.leave_block = abort_leave_block_cb;
+    parser.enter_span = abort_enter_span_cb;
+    parser.leave_span = abort_leave_span_cb;
+    parser.text = abort_text_cb;
+
+    ret = md_parse(input, (MD_SIZE) size, &parser, (void*) &s);
+
+    *out = s.b.data;
+    *out_size = s.b.size;
     return ret;
 }
 
@@ -489,4 +567,15 @@ void
 oracle_free(void* ptr)
 {
     free(ptr);
+}
+
+int
+oracle_entity_lookup(const char* name, size_t size, unsigned* cp0, unsigned* cp1)
+{
+    const ENTITY* ent = entity_lookup(name, size);
+    if(ent == NULL)
+        return 0;
+    *cp0 = ent->codepoints[0];
+    *cp1 = ent->codepoints[1];
+    return 1;
 }
