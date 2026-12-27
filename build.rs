@@ -92,6 +92,8 @@ fn compile(
     let mut cmd = Command::new(cc);
     cmd.args(cppflags)
         .args(cflags)
+        // The archive links into Rust test executables, which may be PIE.
+        .arg("-fPIC")
         .arg("-I")
         .arg(include)
         .arg("-c")

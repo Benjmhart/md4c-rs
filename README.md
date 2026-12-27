@@ -55,6 +55,9 @@ Library users who do not want gcc at build time should use
 `default-features = false` (the default `c-oracle` feature exists only for the
 differential test oracle).
 
+The C oracle comparisons assume a signed `char` (as on x86-64 Linux); on platforms where `char` is unsigned
+(e.g. aarch64 Linux) the C side can classify bytes >= 0x80 differently.
+
 ## How this port was made
 
 An AI coding agent running a hosted model (DeepSeek) wrote this port, and a separate AI review checked it over three
