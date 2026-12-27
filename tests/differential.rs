@@ -309,6 +309,30 @@ fn nullchar_text_payload_matches_c() {
 }
 
 #[test]
+fn permissive_autolink_invalid_utf8_tail_matches_c() {
+    let cases: &[(&[u8], u32)] = &[
+        (b"www.a.b/\xa1", MD_FLAG_PERMISSIVEWWWAUTOLINKS),
+        (b"http://a.b/\xff", MD_FLAG_PERMISSIVEURLAUTOLINKS),
+    ];
+    for &(input, flags) in cases {
+        let (rust_h, rust_ret) = rust_html(input, flags, 0);
+        let (c_h, c_ret) = c_html(input, flags, 0);
+        assert_eq!(rust_ret, c_ret, "html ret for {input:?}");
+        assert_eq!(
+            rust_h,
+            c_h,
+            "html differ for {input:?}:\nrust: {:?}\nc:    {:?}",
+            String::from_utf8_lossy(&rust_h),
+            String::from_utf8_lossy(&c_h)
+        );
+        let (rust_e, rust_eret) = rust_events(input, flags);
+        let (c_e, c_eret) = c_events(input, flags);
+        assert_eq!(rust_eret, c_eret, "events ret for {input:?}");
+        assert_eq!(rust_e, c_e, "events differ for {input:?}");
+    }
+}
+
+#[test]
 fn entity_lookup_matches_c() {
     let src = std::fs::read_to_string("upstream/src/entity.c").expect("read entity.c");
     let mut names: Vec<Vec<u8>> = Vec::new();
