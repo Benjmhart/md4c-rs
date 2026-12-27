@@ -68,10 +68,11 @@ fn parse_spec_file(path: &str) -> Vec<SpecCase> {
                     // Closing fence.
                     if state >= 2 {
                         example += 1;
-                        let markdown = markdown_lines
-                            .join("\n")
-                            .replace('\u{2192}', "\t")
-                            .into_bytes();
+                        let mut md = markdown_lines.join("\n").replace('\u{2192}', "\t");
+                        if !markdown_lines.is_empty() {
+                            md.push('\n');
+                        }
+                        let markdown = md.into_bytes();
                         let mut parser_flags = 0u32;
                         let mut renderer_flags = 0u32;
                         for c in &cmdline_lines {
@@ -196,30 +197,69 @@ fn differential_spec() {
 /// codepoints render as U+FFFD).
 #[test]
 fn invalid_utf8_matches_c() {
+    const ALL_PARSER_FLAGS: u32 = MD_FLAG_COLLAPSEWHITESPACE
+        | MD_FLAG_PERMISSIVEATXHEADERS
+        | MD_FLAG_PERMISSIVEURLAUTOLINKS
+        | MD_FLAG_PERMISSIVEEMAILAUTOLINKS
+        | MD_FLAG_NOINDENTEDCODEBLOCKS
+        | MD_FLAG_NOHTMLBLOCKS
+        | MD_FLAG_NOHTMLSPANS
+        | MD_FLAG_TABLES
+        | MD_FLAG_STRIKETHROUGH
+        | MD_FLAG_PERMISSIVEWWWAUTOLINKS
+        | MD_FLAG_TASKLISTS
+        | MD_FLAG_LATEXMATHSPANS
+        | MD_FLAG_WIKILINKS
+        | MD_FLAG_UNDERLINE
+        | MD_FLAG_HARD_SOFT_BREAKS
+        | MD_FLAG_SPOILERS
+        | MD_FLAG_SUPERSCRIPTS
+        | MD_FLAG_SUBSCRIPTS
+        | MD_FLAG_ADMONITIONS
+        | MD_FLAG_FOOTNOTES
+        | MD_FLAG_HIGHLIGHT
+        | MD_FLAG_PRESERVEBLANKLINES
+        | MD_FLAG_INSERT;
+
     let cases: &[&[u8]] = &[
         b"\xff\xfe\x80",
         b"a\xc3\x28b",       // truncated 2-byte sequence
         b"\xed\xa0\x80",     // UTF-16 surrogate half
         b"\xf4\x90\x80\x80", // above U+10FFFF
         b"\xc0\xaf",         // overlong encoding
+        b"&#0;",
+        b"&#x0;",
+        b"&#xd800;",
+        b"&#xdfff;",
+        b"&#x110000;",
+        b"&#9999999;",
+        b"[a](&#0; \"&#xd800;\")",
+        b"```&#x110000;\nx\n```",
     ];
     for &input in cases {
-        let (rust_h, rust_ret) = rust_html(input, 0, 0);
-        let (c_h, c_ret) = c_html(input, 0, 0);
-        assert_eq!(rust_ret, c_ret, "html ret for {input:?}");
-        assert_eq!(rust_h, c_h, "html for {input:?}");
+        for pflags in [0, ALL_PARSER_FLAGS] {
+            for rflags in [0, MD_HTML_FLAG_VERBATIM_ENTITIES, MD_HTML_FLAG_XHTML] {
+                let (rust_h, rust_ret) = rust_html(input, pflags, rflags);
+                let (c_h, c_ret) = c_html(input, pflags, rflags);
+                assert_eq!(
+                    rust_ret, c_ret,
+                    "html ret for {input:?} pf={pflags:#x} rf={rflags:#x}"
+                );
+                assert_eq!(
+                    rust_h, c_h,
+                    "html for {input:?} pf={pflags:#x} rf={rflags:#x}"
+                );
+                assert!(
+                    md4c_rs::to_html(input, pflags, rflags).is_ok(),
+                    "to_html for {input:?} pf={pflags:#x} rf={rflags:#x}"
+                );
+            }
 
-        let (rust_e, rust_eret) = rust_events(input, 0);
-        let (c_e, c_eret) = c_events(input, 0);
-        assert_eq!(rust_eret, c_eret, "events ret for {input:?}");
-        assert_eq!(rust_e, c_e, "events for {input:?}");
-
-        // The typed API reports success; it never rejects or panics on
-        // invalid UTF-8 (C treats the input as raw bytes).
-        assert!(
-            md4c_rs::to_html(input, 0, 0).is_ok(),
-            "to_html for {input:?}"
-        );
+            let (rust_e, rust_eret) = rust_events(input, pflags);
+            let (c_e, c_eret) = c_events(input, pflags);
+            assert_eq!(rust_eret, c_eret, "events ret for {input:?} pf={pflags:#x}");
+            assert_eq!(rust_e, c_e, "events for {input:?} pf={pflags:#x}");
+        }
     }
 }
 

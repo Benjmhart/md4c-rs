@@ -30,6 +30,12 @@ fn print_speed() {
         let doc = document(n);
         let flags = MD_DIALECT_GITHUB;
 
+        assert_eq!(
+            rust_html(&doc, flags, 0),
+            c_html(&doc, flags, 0),
+            "speed benchmark output mismatch at n={n}"
+        );
+
         let start = std::time::Instant::now();
         for _ in 0..10 {
             let _ = rust_html(&doc, flags, 0);
