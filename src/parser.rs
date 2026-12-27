@@ -511,7 +511,7 @@ fn md_text_with_null_replacement(ctx: &mut Ctx, ty: TextType, str_: &[u8]) -> R 
             return Ok(());
         }
         let parser = &mut ctx.parser;
-        let ret = parser.text(TextType::Nullchar, &[]);
+        let ret = parser.text(TextType::Nullchar, b"\0");
         if ret != 0 {
             return Err(ret);
         }
@@ -520,11 +520,10 @@ fn md_text_with_null_replacement(ctx: &mut Ctx, ty: TextType, str_: &[u8]) -> R 
 }
 
 fn md_text_nullchar(ctx: &mut Ctx) -> R {
-    // MD4C reports NUL characters as MD_TEXT_NULLCHAR with a size of 1 and an
-    // empty string (see MD_TEXT(MD_TEXT_NULLCHAR, "", 1)); the size-0 early
-    // return of md_text must not suppress this callback.
+    // MD4C reports NUL characters as MD_TEXT_NULLCHAR with a size of 1 and
+    // an empty C literal `""` (i.e. a single NUL byte `b"\0"`).
     let parser = &mut ctx.parser;
-    let ret = parser.text(TextType::Nullchar, &[]);
+    let ret = parser.text(TextType::Nullchar, b"\0");
     if ret != 0 {
         return Err(ret);
     }
