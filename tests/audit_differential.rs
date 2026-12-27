@@ -1184,7 +1184,7 @@ fn audit_fuzz_entity_lookup() {
         let mut q = Vec::new();
         if rng.chance(1, 2) {
             q = real_names[rng.below(real_names.len())].clone();
-            // Mutate body byte (never introducing NUL or removing trailing ';').
+            // Mutate one body byte.
             if q.len() > 2 && rng.chance(4, 5) {
                 let idx = 1 + rng.below(q.len() - 2);
                 match rng.below(3) {
